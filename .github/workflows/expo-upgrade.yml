@@ -1,0 +1,49 @@
+name: Validar migração Expo
+on:
+  push:
+    branches: [upgrade-expo-58]
+    paths-ignore:
+      - '.github/workflows/expo-upgrade.yml'
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolver e instalar dependências
+        run: |
+          npm install --package-lock-only --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - name: Verificar SDK e configuração
+        run: |
+          npx expo install --check
+          npx --yes expo-doctor@latest
+      - name: Verificar tipos
+        if: ${{ hashFiles('tsconfig.json') != '' }}
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Exportar bundle de produção
+        run: npx expo export
+      - name: Verificar inicialização do Metro
+        shell: bash
+        run: |
+          CI=1 npx expo start --localhost --port 8081 > "$RUNNER_TEMP/metro.log" 2>&1 &
+          metro=$!
+          trap 'kill "$metro" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if ! kill -0 "$metro" 2>/dev/null; then break; fi
+            if curl -fsS http://127.0.0.1:8081/status 2>/dev/null | grep -q 'packager-status:running'; then exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/metro.log"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lockfile-validado
+          path: package-lock.json
